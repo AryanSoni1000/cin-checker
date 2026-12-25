@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CIN and LLPIN checker</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f8;--card:#fff;--ink:#14213d;--mute:#586279;--line:#d5dbe6;--blue:#2447c5;--ok:#137a4b;--bad:#b42335;--warn:#8a5a00;
+--c0:#e3e9ff;--c1:#e6f4ea;--c2:#fff0d6;--c3:#f4e6fb;--c4:#ddf2f5;--c5:#eceef2}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1524;--card:#182033;--ink:#e8ecf6;--mute:#a3adc4;--line:#2e3a55;--blue:#93aaff;--ok:#62cf9a;--bad:#ff8d99;--warn:#f0bd5c;
+--c0:#26346a;--c1:#1d4030;--c2:#4a3915;--c3:#40284f;--c4:#173d45;--c5:#2b3449}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:32px 16px 64px}
+h1{font-size:clamp(1.7rem,4vw,2.4rem);line-height:1.15;margin:0 0 8px}
+p{margin:0 0 8px}.mute{color:var(--mute)}
+.layout{display:grid;gap:24px;margin-top:24px;align-items:start}
+@media(min-width:860px){.layout{grid-template-columns:360px 1fr}.input{position:sticky;top:16px}}
+.layout>*{min-width:0}
+label{font-weight:500;display:block;margin-bottom:8px}
+textarea{width:100%;height:240px;resize:vertical;padding:12px;font:500 14px/1.8 "IBM Plex Mono",monospace;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;white-space:pre;overflow:auto}
+button{font:500 14px "IBM Plex Sans",system-ui,sans-serif;padding:8px 14px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+.result,.empty{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:12px}
+.result.bad{border-color:var(--bad)}
+.head{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.status{font-weight:700;color:var(--ok);white-space:nowrap}.bad .status,.error{color:var(--bad)}
+.warn{color:var(--warn)}
+.code{font:500 clamp(14px,3.6vw,19px) "IBM Plex Mono",monospace;overflow-wrap:anywhere;min-width:0}
+.strip{display:flex;flex-wrap:wrap;gap:3px;margin:12px 0}
+.seg{padding:4px 8px;border-radius:4px;text-align:center}
+.seg b{display:block;font:500 clamp(14px,3.6vw,18px) "IBM Plex Mono",monospace}
+.seg small{font-size:11px;color:var(--mute)}
+.seg.x{outline:2px solid var(--bad)}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0 0}
+dt{font-size:13px;color:var(--mute)}dd{margin:0;font-weight:500}
+ul{margin:8px 0 0;padding-left:20px}
+footer{margin-top:32px;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Check a CIN or LLPIN</h1>
+<p class="mute">Paste your list and see what each number says about the business. Nothing you paste leaves your browser.</p>
+<div class="layout">
+  <section class="input">
+    <label for="box">CINs and LLPINs, one per line</label>
+    <textarea id="box" spellcheck="false" autocapitalize="characters" placeholder="L17110MH1973PLC019786&#10;AAA-1234"></textarea>
+    <div class="row"><button id="sample">Try an example</button><button id="clear">Clear</button></div>
+    <p class="mute">Results update as you type.</p>
+  </section>
+  <section>
+    <p id="summary" role="status"></p>
+    <div class="row" id="tools" hidden>
+      <button data-f="all" aria-pressed="true">All</button>
+      <button data-f="valid" aria-pressed="false">Valid</button>
+      <button data-f="invalid" aria-pressed="false">Invalid</button>
+      <button id="csv">Download CSV</button>
+    </div>
+    <div id="results"></div>
+    <button id="more" hidden></button>
+  </section>
+</div>
+<footer class="mute">This checks the format and decodes it. It does not confirm that a company or LLP exists or is active. Confirm that on the MCA portal.</footer>
+</main>
+<script src="cin.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const short = s => s.length > 60 ? s.slice(0, 60) + '…' : s;
+let all = [], filter = 'all', limit = 100, timer;
+
+function card(r) {
+  const strip = r.parts.length ? `<div class="strip">${r.parts.map((p, i) =>
+    `<div class="seg${p.error ? ' x' : ''}" style="background:var(--c${i})"><b>${esc(p.text)}</b><small>${p.label}</small></div>`).join('')}</div>` : '';
+  const facts = !r.valid ? [] : r.kind === 'LLP'
+    ? [['Entity','Limited Liability Partnership'],['Listing','Not applicable'],['State','Not in an LLPIN'],['Year','Not in an LLPIN']]
+    : [['Entity','Company'],['Company type',r.type],['Listing',r.listed],['State',r.state],['Incorporated',r.year]];
+  const list = (a, c) => a.length ? `<ul class="${c}">${a.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  return `<article class="result${r.valid ? '' : ' bad'}">
+    <div class="head"><span class="code">${esc(short(r.parts.length ? r.id : r.raw))}</span><span class="status">${r.valid ? '✓ Valid format' : '✕ Invalid'}</span></div>
+    <small class="mute">Line ${r.line}${r.dup ? ` · repeats line ${r.dup}` : ''}</small>
+    ${strip}${list(r.errors, 'error')}
+    ${facts.length ? `<dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>` : ''}
+    ${list(r.warnings, 'warn')}</article>`;
+}
+
+function render() {
+  const good = all.filter(r => r.valid).length;
+  const shown = all.filter(r => filter === 'all' || r.valid === (filter === 'valid'));
+  $('#summary').textContent = all.length ? `${all.length} checked: ${good} valid, ${all.length - good} invalid` : '';
+  $('#tools').hidden = !all.length;
+  $('#results').innerHTML = !all.length
+    ? `<div class="empty"><p><b>Your results will appear here.</b></p><p class="mute">A CIN has 21 characters and belongs to a company. An LLPIN looks like AAA-1234 and belongs to an LLP. Press “Try an example” to see both.</p></div>`
+    : shown.length ? shown.slice(0, limit).map(card).join('') : `<div class="empty">No ${filter} entries in this list.</div>`;
+  $('#more').hidden = shown.length <= limit;
+  $('#more').textContent = `Show more (${shown.length - limit} left)`;
+}
+function run() {
+  const seen = new Map();
+  all = CIN.checkList($('#box').value);
+  all.forEach(r => seen.has(r.id) ? r.dup = seen.get(r.id) : seen.set(r.id, r.line));
+  limit = 100; render();
+}
+$('#box').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 200); });
+$('#sample').onclick = () => {
+  $('#box').value = 'L17110MH1973PLC019786\nU72900KA2015PTC082988\nAAA-1234\nL1711OMH1973PLC019786\nU12345XX2030ABC000001\nAAB1234';
+  run();
+};
+$('#clear').onclick = () => { $('#box').value = ''; run(); $('#box').focus(); };
+$('#more').onclick = () => { limit += 100; render(); };
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
+  filter = b.dataset.f; limit = 100;
+  document.querySelectorAll('[data-f]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+});
+$('#csv').onclick = () => {
+  // Prefix formula characters so spreadsheets treat pasted text as text.
+  const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = [['Line','Input','Valid','Entity','Listing','State','Year','Type','Problems'],
+    ...all.map(r => [r.line, r.raw, r.valid ? 'Yes' : 'No', r.kind, r.listed, r.state, r.year, r.type, [...r.errors, ...r.warnings].join(' ')])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(x => x.map(cell).join(',')).join('\n')], { type: 'text/csv' }));
+  a.download = 'cin-check.csv'; a.click(); URL.revokeObjectURL(a.href);
+};
+render();
+</script>
+</body>
+</html>
